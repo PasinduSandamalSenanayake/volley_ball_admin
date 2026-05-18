@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "951492638871",
+    "project_id": "volley-5bdd6",
+    "storage_bucket": "volley-5bdd6.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:951492638871:android:65e099818d17d4bcd991d2",
+        "android_client_info": {
+          "package_name": "com.example.volley_ball"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAmeFytIkUz77U2pCwnVokEF4MAOwhuRjk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:951492638871:android:48f81aba5e0da2fcd991d2",
+        "android_client_info": {
+          "package_name": "com.example.volley_ball_admin"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAmeFytIkUz77U2pCwnVokEF4MAOwhuRjk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
