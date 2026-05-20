@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -110,13 +112,13 @@ class _PlayerListScreenState extends State<PlayerListScreen> {
   }
 
   // --- CREATE LOGIC ---
+  // --- CREATE LOGIC ---
   void _showAddPlayerDialog() {
     final nameController = TextEditingController();
     final emailController = TextEditingController();
     final jerseyController = TextEditingController();
     final positionController = TextEditingController();
 
-    // Clear any previously picked image when opening the dialog fresh
     _selectedImage = null;
 
     showDialog(
@@ -151,7 +153,10 @@ class _PlayerListScreenState extends State<PlayerListScreen> {
             TextButton(onPressed: () => Navigator.pop(context), child: const Text("Cancel")),
             ElevatedButton(
               onPressed: _isUploading ? null : () async {
-                if (nameController.text.trim().isEmpty || emailController.text.trim().isEmpty) {
+                final targetEmail = emailController.text.trim();
+                final targetName = nameController.text.trim();
+
+                if (targetName.isEmpty || targetEmail.isEmpty) {
                   ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(content: Text("Name and Email are required fields!"), backgroundColor: Colors.red)
                   );
@@ -161,40 +166,78 @@ class _PlayerListScreenState extends State<PlayerListScreen> {
                 setDialogState(() => _isUploading = true);
                 setState(() => _isUploading = true);
 
+                // 🛠️ CREATE SECONDARY APP INSTANCE LOGIC
+                // This lets the admin provision accounts without logging out of their dashboard session context
+                FirebaseApp? secondaryApp;
+                String? newPlayerUid;
+
                 try {
-                  // Generate a unique document ID beforehand for image reference
-                  String newPlayerId = FirebaseFirestore.instance.collection('users').doc().id;
+                  secondaryApp = await Firebase.initializeApp(
+                    name: 'PlayerProvisioningApp',
+                    options: Firebase.app().options,
+                  );
 
-                  // 1. Upload the image directly if one was selected
-                  String? imageUrl;
-                  if (_selectedImage != null) {
-                    imageUrl = await _uploadImage(newPlayerId);
+                  FirebaseAuth secondaryAuth = FirebaseAuth.instanceFor(app: secondaryApp);
+
+                  // 🟢 STEP 1: Create the new player in Firebase Auth with a default initial password
+                  UserCredential userCredential = await secondaryAuth.createUserWithEmailAndPassword(
+                    email: targetEmail,
+                    password: "welcome", // 🔑 Assign your global starting password structure here
+                  );
+
+                  newPlayerUid = userCredential.user?.uid;
+                } on FirebaseAuthException catch (authError) {
+                  String errMsg = authError.message ?? "Authentication Error";
+                  if (authError.code == 'email-already-in-use') {
+                    errMsg = "This email is already registered in Authentication!";
                   }
-
-                  // 2. Save the player data profile to Firestore
-                  await FirebaseFirestore.instance.collection('users').doc(newPlayerId).set({
-                    'name': nameController.text.trim(),
-                    'email': emailController.text.trim(),
-                    'jerseyNumber': jerseyController.text.trim(),
-                    'position': positionController.text.trim(),
-                    'photoUrl': imageUrl,
-                    'role': 'user',
-                    'mustChangePassword': true, // The Player App will read this flag to force setup
-                  });
-
-                  if (context.mounted) {
-                    setState(() => _selectedImage = null);
-                    Navigator.pop(context);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text("Player added successfully to Firestore!"), backgroundColor: Colors.green)
-                    );
-                  }
+                  ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(errMsg), backgroundColor: Colors.red)
+                  );
                 } catch (e) {
-                  debugPrint("Firestore Entry Error: $e");
+                  debugPrint("Secondary Auth setup failed: $e");
                 } finally {
-                  setDialogState(() => _isUploading = false);
-                  if (mounted) setState(() => _isUploading = false);
+                  // Instantly delete the temporary engine connection channel link to avoid system leaks
+                  if (secondaryApp != null) {
+                    await secondaryApp.delete();
+                  }
                 }
+
+                // 🟢 STEP 2: Write profile values directly into Firestore if Auth passed successfully
+                if (newPlayerUid != null) {
+                  try {
+                    String? imageUrl;
+                    if (_selectedImage != null) {
+                      imageUrl = await _uploadImage(newPlayerUid);
+                    }
+
+                    // Map the Firestore Document ID to explicitly match the new Auth profile UID
+                    await FirebaseFirestore.instance.collection('users').doc(newPlayerUid).set({
+                      'uid': newPlayerUid,
+                      'name': targetName,
+                      'email': targetEmail,
+                      'jerseyNumber': jerseyController.text.trim(),
+                      'position': positionController.text.trim(),
+                      'photoUrl': imageUrl,
+                      'role': 'user',
+                      'mustChangePassword': true, // Your splash.dart routing checks this flag
+                    });
+
+                    if (context.mounted) {
+                      setState(() => _selectedImage = null);
+                      Navigator.pop(context);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text("Player added successfully to Auth and Firestore!"), backgroundColor: Colors.green)
+                      );
+                    }
+                  } catch (firestoreError) {
+                    debugPrint("Firestore Save Failure: $firestoreError");
+                  }
+                }
+
+                // Close out uploading tracking state layers safely
+                setDialogState(() => _isUploading = false);
+                if (mounted) setState(() => _isUploading = false);
               },
               child: _isUploading
                   ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
