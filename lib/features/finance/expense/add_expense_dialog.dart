@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data'; // Handles raw image byte arrays
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -7,6 +6,16 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 class AddExpenseDialog extends StatefulWidget {
   const AddExpenseDialog({super.key});
+
+  // Helper method to display this smoothly as a premium Bottom Sheet overlay
+  static void show(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => const AddExpenseDialog(),
+    );
+  }
 
   @override
   State<AddExpenseDialog> createState() => _AddExpenseDialogState();
@@ -19,44 +28,35 @@ class _AddExpenseDialogState extends State<AddExpenseDialog> {
   File? _selectedBillImage;
   bool _isSaving = false;
 
-  // --- IMAGE PICKER LOGIC ---
+  // --- IMAGE PICKER LOGIC (Adapted from PlayerListScreen) ---
   Future<void> _pickBillImage(void Function(void Function()) setDialogState) async {
     try {
       final pickedFile = await ImagePicker().pickImage(
         source: ImageSource.gallery,
-        imageQuality: 50, // Keeps file size lightweight for faster uploads
+        imageQuality: 50, // Lightweight file compression
       );
 
       if (pickedFile != null) {
-        File imageFile = File(pickedFile.path);
-        if (await imageFile.exists()) {
-          setState(() => _selectedBillImage = imageFile);
-          setDialogState(() {}); // Force the dialog preview box to repaint immediately
-        }
+        // Set state for both the screen and the dialog view structure
+        setState(() => _selectedBillImage = File(pickedFile.path));
+        setDialogState(() {}); // Force the dialog preview container to repaint
       }
     } catch (e) {
       debugPrint("Error picking bill image: $e");
     }
   }
 
-  // --- FIREBASE STORAGE UPLOAD LOGIC ---
+  // --- FIREBASE STORAGE UPLOAD LOGIC (Corrected to use putFile) ---
   Future<String?> _uploadBillImage(String uniqueId) async {
     if (_selectedBillImage == null) return null;
     try {
+      // 🟢 Automatically triggers creation of your folder instantly inside Firebase storage bucket
       final ref = FirebaseStorage.instance.ref().child('expense_bills/$uniqueId.jpg');
 
-      // Convert physical file into raw memory data bytes to bypass Android URI path locks
-      final Uint8List imageBytes = await _selectedBillImage!.readAsBytes();
+      // Using direct putFile stream approach matching PlayerListScreen logic
+      await ref.putFile(_selectedBillImage!);
 
-      // Pass content type metadata so browsers render the image cleanly instead of forcing a download
-      final metadata = SettableMetadata(contentType: 'image/jpeg');
-
-      // Upload the raw byte stream payload
-      UploadTask uploadTask = ref.putData(imageBytes, metadata);
-      TaskSnapshot snapshot = await uploadTask;
-
-      // Grab and return the public live download URL link string
-      String downloadUrl = await snapshot.ref.getDownloadURL();
+      String downloadUrl = await ref.getDownloadURL();
       debugPrint("🟢 Storage Upload Successful. URL: $downloadUrl");
       return downloadUrl;
     } catch (e) {
@@ -82,26 +82,26 @@ class _AddExpenseDialogState extends State<AddExpenseDialog> {
     setState(() => _isSaving = true);
 
     try {
-      // 1. Pre-generate a clear unique document ID reference key from Firestore
+      // Pre-generate unique document reference identifier
       String expenseId = FirebaseFirestore.instance.collection('expenses').doc().id;
 
-      // 2. Execute background picture file stream upload if a picture exists
+      // Execute photo storage directory push
       String? billUrl;
       if (_selectedBillImage != null) {
         billUrl = await _uploadBillImage(expenseId);
       }
 
-      // 3. Document write stream operation block straight to your database parameters
+      // Write document variables to Firestore indices
       await FirebaseFirestore.instance.collection('expenses').doc(expenseId).set({
         'title': title,
         'description': desc.isEmpty ? "Logged by Admin" : desc,
         'amount': amount,
-        'billUrl': billUrl, // Saves the download link string or null cleanly
+        'billUrl': billUrl,
         'createdAt': FieldValue.serverTimestamp(),
       });
 
       if (mounted) {
-        Navigator.pop(context); // Dismiss the dialog box overlay
+        Navigator.pop(context); // Dismiss form sheet overlay
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text("Expense and bill logged successfully!"), backgroundColor: Colors.green),
         );
@@ -116,79 +116,168 @@ class _AddExpenseDialogState extends State<AddExpenseDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final keyboardPadding = MediaQuery.of(context).viewInsets.bottom;
+
     return StatefulBuilder(
-      builder: (context, setDialogState) => AlertDialog(
-        title: const Text("Log Team Expense"),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 📸 IMAGE CONTAINER TAP CHANNEL TARGET
-              GestureDetector(
-                onTap: () => _pickBillImage(setDialogState),
-                child: Container(
-                  width: double.infinity,
-                  height: 130,
-                  decoration: BoxDecoration(
-                    color: Colors.orange.withOpacity(0.05),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: Colors.orange.withOpacity(0.3),
-                      style: BorderStyle.solid,
-                      width: 1.5,
-                    ),
-                  ),
-                  child: _selectedBillImage == null
-                      ? Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.receipt_long_outlined, size: 36, color: Colors.orange[400]),
-                      const SizedBox(height: 6),
-                      const Text(
-                        "Attach Bill / Receipt Photo",
-                        style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500),
-                      ),
-                    ],
-                  )
-                      : ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: Image.file(_selectedBillImage!, fit: BoxFit.cover),
+      builder: (context, setDialogState) => Material(
+        color: Colors.transparent,
+        child: Container(
+          padding: EdgeInsets.fromLTRB(24, 24, 24, 24 + keyboardPadding),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.only(
+              topLeft: Radius.circular(32),
+              topRight: Radius.circular(32),
+            ),
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 48,
+                    height: 5,
+                    decoration: BoxDecoration(color: Colors.grey[300], borderRadius: BorderRadius.circular(10)),
                   ),
                 ),
-              ),
-              const SizedBox(height: 20),
-              TextField(
-                controller: _titleController,
-                decoration: const InputDecoration(labelText: "Expense Item (e.g., Net Purchase)", border: OutlineInputBorder()),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _descController,
-                decoration: const InputDecoration(labelText: "Description (Optional)", border: OutlineInputBorder()),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _amountController,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: "Amount (Rs.)", border: OutlineInputBorder()),
-              ),
-            ],
+                const SizedBox(height: 24),
+
+                Row(
+                  children: [
+                    CircleAvatar(
+                      backgroundColor: const Color(0xFFE53935).withOpacity(0.08),
+                      child: const Icon(Icons.account_balance_wallet_rounded, color: Color(0xFFE53935)),
+                    ),
+                    const SizedBox(width: 14),
+                    const Text(
+                      "Log Team Expense",
+                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.black87),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 24),
+
+                // 📸 RECEIPT PREVIEW CONTAINER TARGET
+                GestureDetector(
+                  onTap: () => _pickBillImage(setDialogState),
+                  child: Container(
+                    width: double.infinity,
+                    height: 140,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEF5350).withOpacity(0.03),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: const Color(0xFFEF5350).withOpacity(0.2),
+                        style: BorderStyle.solid,
+                        width: 1.5,
+                      ),
+                    ),
+                    child: _selectedBillImage == null
+                        ? Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.add_a_photo_rounded, size: 32, color: Colors.red[300]),
+                        const SizedBox(height: 8),
+                        Text(
+                          "Attach Bill / Receipt Photo",
+                          style: TextStyle(fontSize: 13, color: Colors.grey[600], fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          "Tap to browse device files",
+                          style: TextStyle(fontSize: 11, color: Colors.grey[400]),
+                        ),
+                      ],
+                    )
+                        : ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Image.file(_selectedBillImage!, fit: BoxFit.cover),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+
+                TextField(
+                  controller: _titleController,
+                  decoration: const InputDecoration(
+                    labelText: "Expense Item (e.g., Volleyballs Purchase)",
+                    prefixIcon: Icon(Icons.shopping_bag_outlined, color: Color(0xFFE53935)),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.all(Radius.circular(12)),
+                      borderSide: BorderSide(color: Color(0xFFE53935), width: 2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _descController,
+                  decoration: const InputDecoration(
+                    labelText: "Description / Notes (Optional)",
+                    prefixIcon: Icon(Icons.description_outlined, color: Color(0xFFE53935)),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.all(Radius.circular(12)),
+                      borderSide: BorderSide(color: Color(0xFFE53935), width: 2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _amountController,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: "Amount Outflow (Rs.)",
+                    prefixIcon: Icon(Icons.money, color: Color(0xFFE53935)),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.all(Radius.circular(12)),
+                      borderSide: BorderSide(color: Color(0xFFE53935), width: 2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 24),
+
+                Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 50,
+                        child: TextButton(
+                          onPressed: _isSaving ? null : () => Navigator.pop(context),
+                          child: Text("Cancel", style: TextStyle(color: Colors.grey[600], fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: SizedBox(
+                        height: 50,
+                        child: ElevatedButton(
+                          onPressed: _isSaving ? null : () => _saveExpense(setDialogState),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFFE53935),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            elevation: 0,
+                          ),
+                          child: _isSaving
+                              ? const SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+                          )
+                              : const Text("Log Outflow", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text("Cancel")),
-          ElevatedButton(
-            onPressed: _isSaving ? null : () => _saveExpense(setDialogState),
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.orange),
-            child: _isSaving
-                ? const SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-            )
-                : const Text("Log Outflow", style: TextStyle(color: Colors.white)),
-          ),
-        ],
       ),
     );
   }
